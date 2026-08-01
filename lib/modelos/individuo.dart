@@ -1,10 +1,11 @@
-import 'package:calcforense/logica/formula_lamendin.dart';
+import 'package:calcforense/modelos/calculo_realizado.dart';
+import 'package:calcforense/modelos/resultado_lamendin.dart';
 
-/// Modelo de dominio que representa un caso pericial: un individuo a analizar.
+/// Modelo de dominio que representa un caso pericial (un individuo a analizar).
 ///
-/// Vive en la capa de [modelos] y NO conoce la interfaz ni el almacenamiento,
-/// respetando la separación de responsabilidades. Incluye serialización
-/// JSON para poder persistir el caso en el disco del dispositivo.
+/// Centraliza el historial de cálculos realizados y los resultados
+/// por método. No conoce la interfaz ni el almacenamiento, respetando
+/// la separación de responsabilidades.
 class Individuo {
   /// Identificador único del caso (ej: 'cuerpo_01').
   final String id;
@@ -12,37 +13,63 @@ class Individuo {
   /// Fecha y hora en que se creó el caso.
   final DateTime fechaCreacion;
 
-  // --- Espacio de memoria reservado para el resultado forense del método ---
-  ResultadoLamendin? resultadoLamendin;
+  /// Historial completo de cálculos realizados sobre este individuo.
+  List<CalculoRealizado> historialCalculos;
 
-  /// Constructor del individuo.
-  /// [fechaCreacion] es opcional; si no se envía se usa la fecha actual.
+  /// Resultados de los métodos aplicados a este caso, indexados
+  /// por nombre de método (ej: 'Lamendin', 'SucheyBrooks').
+  ///
+  /// Cada entrada almacena el resultado más reciente de ese método
+  /// para este caso. El valor es un [Map] con las claves del
+  /// resultado serializado, lo que permite flexibilidad para
+  /// distintos tipos de métodos forenses.
+  Map<String, dynamic> resultados;
+
   Individuo({
     required this.id,
     DateTime? fechaCreacion,
-  }) : fechaCreacion = fechaCreacion ?? DateTime.now();
+    List<CalculoRealizado>? historialCalculos,
+    Map<String, dynamic>? resultados,
+  })  : fechaCreacion = fechaCreacion ?? DateTime.now(),
+        historialCalculos = historialCalculos ?? [],
+        resultados = resultados ?? {};
 
-  /// Getter que indica si el caso ya fue procesado por al menos un método.
-  /// Se usa para habilitar el informe global y mostrar indicadores.
-  bool get tieneResultados => resultadoLamendin != null;
+  /// Indica si el caso tiene al menos un cálculo registrado.
+  bool get tieneResultados => historialCalculos.isNotEmpty;
 
-  // ----- Serialización JSON (persistencia local) -----
+  /// Acceso rápido al último cálculo del método Lamendin, si existe.
+  ResultadoLamendin? get ultimoResultadoLamendin {
+    final lam = historialCalculos.where((c) => c.metodo == 'Lamendin').toList();
+    return lam.isEmpty ? null : lam.last.resultado;
+  }
 
-  /// Convierte el individuo a un mapa JSON para guardarlo como texto.
+  // ----- Serialización JSON -----
+
+  /// Convierte este individuo a un mapa JSON serializable para persistencia.
+  ///
+  /// Incluye el identificador, fecha de creación, el historial completo
+  /// de cálculos serializados y el mapa de [resultados].
   Map<String, dynamic> toJson() => {
         'id': id,
         'fechaCreacion': fechaCreacion.toIso8601String(),
-        // El resultado puede ser null; se serializa condicionalmente.
-        'resultadoLamendin': resultadoLamendin?.toJson(),
+        'historialCalculos': historialCalculos.map((c) => c.toJson()).toList(),
+        'resultados': resultados,
       };
 
-  /// Reconstruye un individuo desde un mapa JSON leído del disco.
+  /// Reconstruye un [Individuo] desde un mapa JSON leído del disco.
+  ///
+  /// Restaura el identificador, la fecha de creación, todos los cálculos
+  /// del historial y el mapa de [resultados] a partir de sus
+  /// representaciones JSON.
   factory Individuo.fromJson(Map<String, dynamic> json) {
     return Individuo(
       id: json['id'] as String,
       fechaCreacion: DateTime.parse(json['fechaCreacion'] as String),
-    )..resultadoLamendin = json['resultadoLamendin'] != null
-        ? ResultadoLamendin.fromJson(json['resultadoLamendin'] as Map<String, dynamic>)
-        : null;
+      historialCalculos: (json['historialCalculos'] as List<dynamic>)
+          .map((e) => CalculoRealizado.fromJson(e as Map<String, dynamic>))
+          .toList(),
+      resultados: Map<String, dynamic>.from(
+          json['resultados'] as Map<String, dynamic>? ?? {}),
+    );
   }
 }

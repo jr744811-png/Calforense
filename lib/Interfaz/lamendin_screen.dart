@@ -1,20 +1,20 @@
 import 'package:flutter/material.dart';
-import 'package:calcforense/Interfaz/resultados_globales_screen.dart';
 import 'package:calcforense/logica/formula_lamendin.dart';
+import 'package:calcforense/modelos/resultado_lamendin.dart';
+import 'package:calcforense/modelos/calculo_realizado.dart';
 import 'package:calcforense/modelos/individuo.dart';
 import 'package:calcforense/servicios/almacenamiento_servicio.dart';
 
 /// Pantalla de cálculo del Método Lamendin (1992).
 ///
-/// Recibe el [Individuo] actual (activo y persistido, o temporal en Modo Libre).
-/// Al calcular con éxito, asigna el [ResultadoLamendin] al objeto recibido
-/// (Dart pasa objetos por referencia) y, si NO es Modo Libre, lo persiste en
-/// disco antes de hacer [Navigator.pop].
+/// Añade un campo opcional de estructura dental. Al calcular con éxito,
+/// genera un [CalculoRealizado] y lo agrega al historial del [Individuo].
+/// Si no está en Modo Libre, persiste el cambio en disco y cierra la pantalla.
 class LamendinScreen extends StatefulWidget {
-  /// Caso al que pertenecen los resultados de este cálculo.
+  /// Caso al que pertenece este cálculo.
   final Individuo individuo;
 
-  /// true => el caso es temporal y volátil (no se persiste).
+  /// Si es true, no se persiste en disco (cálculo temporal).
   final bool modoLibre;
 
   const LamendinScreen({
@@ -33,23 +33,13 @@ class _LamendinScreenState extends State<LamendinScreen> {
   final TextEditingController _raizCtrl = TextEditingController();
   final TextEditingController _transCtrl = TextEditingController();
   final TextEditingController _perioCtrl = TextEditingController();
+  final TextEditingController _estructuraCtrl = TextEditingController();
 
   ResultadoLamendin? _resultado;
   String _error = "";
 
-  @override
-  void initState() {
-    super.initState();
-    // Si el individuo ya tiene un resultado previo, precargamos los campos
-    // para que el perito pueda revisar/editar los valores.
-    final previo = widget.individuo.resultadoLamendin;
-    if (previo != null) {
-      _resultado = previo;
-    }
-  }
-
-  /// Ejecuta el cálculo forense, guarda el resultado en el individuo y
-  /// persiste en disco (si aplica) antes de regresar a la pantalla anterior.
+  /// Ejecuta el cálculo, guarda el resultado en el historial del individuo
+  /// y, si aplica, lo persiste en disco antes de cerrar la pantalla.
   Future<void> _calcular() async {
     FocusScope.of(context).unfocus();
 
@@ -59,24 +49,50 @@ class _LamendinScreenState extends State<LamendinScreen> {
     });
 
     try {
-      // Delegamos el cálculo puro a la capa de lógica.
       final res = _logica.calcular(
         textoRaiz: _raizCtrl.text,
         textoTranslucidez: _transCtrl.text,
         textoPeriodonto: _perioCtrl.text,
       );
 
-      // PASO CLAVE: asignamos el resultado al objeto Individuo recibido
-      // (por referencia). El menú e informe verán el caso como "procesado".
-      widget.individuo.resultadoLamendin = res;
+      // Envolvemos el resultado en un objeto de historial con fecha y método.
+      final calculo = CalculoRealizado(
+        metodo: 'Lamendin',
+        fecha: DateTime.now(),
+        resultado: ResultadoLamendin(
+          edadEstimada: res.edadEstimada,
+          rangoMinimo: res.rangoMinimo,
+          rangoMaximo: res.rangoMaximo,
+          indiceP: res.indiceP,
+          indiceT: res.indiceT,
+          estructuraDental: _estructuraCtrl.text.trim().isEmpty
+              ? null
+              : _estructuraCtrl.text.trim(),
+        ),
+      );
 
-      // Si NO es Modo Libre, persistimos inmediatamente en el disco físico.
+      // Agregamos al historial del individuo (por referencia).
+      widget.individuo.historialCalculos.add(calculo);
+
+      // También registramos el resultado en el mapa [resultados]
+      // indexado por nombre de método para acceso rápido.
+      widget.individuo.resultados['Lamendin'] = calculo.resultado.toJson();
+
+      // Si no es Modo Libre, persistimos en disco.
       if (!widget.modoLibre) {
         await AlmacenamientoServicio.actualizarCaso(widget.individuo);
       }
 
-      // Regresamos a la pantalla anterior ya con el dato guardado.
-      if (mounted) Navigator.pop(context);
+      setState(() => _resultado = calculo.resultado);
+
+      // Regresamos a la pantalla anterior una vez guardado.
+      // Usamos un post-frame callback para asegurar que la tarjeta de
+      // resultados se renderice antes de cerrar la pantalla.
+      if (mounted) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) Navigator.pop(context);
+        });
+      }
     } catch (e) {
       setState(() {
         _error = "Error: Verifique los datos. Debe ser un número mayor a 0.";
@@ -84,21 +100,27 @@ class _LamendinScreenState extends State<LamendinScreen> {
     }
   }
 
-  /// Libera los controladores al destruir el widget.
   @override
+  /// Libera todos los [TextEditingController] para evitar fugas de memoria.
+  ///
+  /// Se ejecuta automáticamente cuando el widget se elimina del árbol de
+  /// navegación. Es fundamental llamar a `super.dispose()` al final.
   void dispose() {
     _raizCtrl.dispose();
     _transCtrl.dispose();
     _perioCtrl.dispose();
+    _estructuraCtrl.dispose();
     super.dispose();
   }
 
   @override
+  /// Renderiza el formulario de cálculo con los campos requeridos y el
+  /// resultado visual (índices, edad estimada y estructura dental opcional).
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          "Caso: ${widget.individuo.id}",
+          widget.modoLibre ? 'Modo Libre - Lamendin' : 'Caso: ${widget.individuo.id}',
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         backgroundColor: Theme.of(context).colorScheme.primary,
@@ -116,9 +138,7 @@ class _LamendinScreenState extends State<LamendinScreen> {
             const SizedBox(height: 20),
             TextField(
               controller: _raizCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
                 labelText: "Altura Raíz (mm)",
                 border: OutlineInputBorder(),
@@ -127,9 +147,7 @@ class _LamendinScreenState extends State<LamendinScreen> {
             const SizedBox(height: 10),
             TextField(
               controller: _transCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
                 labelText: "Altura Translucidez (mm)",
                 border: OutlineInputBorder(),
@@ -138,9 +156,7 @@ class _LamendinScreenState extends State<LamendinScreen> {
             const SizedBox(height: 10),
             TextField(
               controller: _perioCtrl,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-              ),
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
                 labelText: "Altura Periodontosis (mm)",
                 border: OutlineInputBorder(),
@@ -151,15 +167,22 @@ class _LamendinScreenState extends State<LamendinScreen> {
               style: TextStyle(color: Colors.black, fontSize: 12),
               textAlign: TextAlign.left,
             ),
+            const SizedBox(height: 10),
+            // --- Campo opcional de estructura dental ---
+            TextField(
+              controller: _estructuraCtrl,
+              decoration: const InputDecoration(
+                labelText: "Estructura Dental (Opcional)",
+                border: OutlineInputBorder(),
+                hintText: "ej: Incisivo Central Superior Izquierdo",
+              ),
+            ),
             const SizedBox(height: 20),
             ElevatedButton.icon(
               onPressed: _calcular,
               style: ElevatedButton.styleFrom(
                 backgroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 40,
-                  vertical: 20,
-                ),
+                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 20),
               ),
               icon: Icon(
                 Icons.calculate,
@@ -173,22 +196,6 @@ class _LamendinScreenState extends State<LamendinScreen> {
                 ),
               ),
             ),
-            const SizedBox(height: 10),
-            // Acceso rápido al informe global desde esta misma pantalla.
-            if (widget.individuo.tieneResultados)
-              TextButton.icon(
-                onPressed: () {
-                  Navigator.push(
-                    context,
-                    MaterialPageRoute(
-                      builder: (context) =>
-                          ResultadosGlobalesScreen(individuo: widget.individuo),
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.assessment),
-                label: const Text('Ver Informe Global'),
-              ),
             if (_error.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.all(8.0),
@@ -218,6 +225,16 @@ class _LamendinScreenState extends State<LamendinScreen> {
                           ),
                         ],
                       ),
+                      if (_resultado!.estructuraDental != null) ...[
+                        const Divider(),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            "Estructura: ${_resultado!.estructuraDental}",
+                            style: const TextStyle(fontStyle: FontStyle.italic),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

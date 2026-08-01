@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:calcforense/Interfaz/home_screen.dart';
 
+/// Widget raíz de la aplicación CalcForense.
+/// Configura el tema global y define [HomeScreen] como la vista inicial.
 class CalcForenseApp extends StatelessWidget {
   const CalcForenseApp({super.key});
 
@@ -22,7 +24,8 @@ class CalcForenseApp extends StatelessWidget {
           ),
         ),
       ),
-      home: HomeScreen(),
+      // Instancia del Widget principal de la aplicación
+      home: const HomeScreen(),
     );
   }
 }
