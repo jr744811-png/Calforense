@@ -5,16 +5,9 @@ import 'package:calcforense/modelos/calculo_realizado.dart';
 import 'package:calcforense/modelos/individuo.dart';
 import 'package:calcforense/servicios/almacenamiento_servicio.dart';
 
-/// Pantalla de cálculo del Método Lamendin (1992).
-///
-/// Añade un campo opcional de estructura dental. Al calcular con éxito,
-/// genera un [CalculoRealizado] y lo agrega al historial del [Individuo].
-/// Si no está en Modo Libre, persiste el cambio en disco y cierra la pantalla.
+/// Pantalla de captura de datos para el Método Lamendin (1992).
 class LamendinScreen extends StatefulWidget {
-  /// Caso al que pertenece este cálculo.
   final Individuo individuo;
-
-  /// Si es true, no se persiste en disco (cálculo temporal).
   final bool modoLibre;
 
   const LamendinScreen({
@@ -35,27 +28,106 @@ class _LamendinScreenState extends State<LamendinScreen> {
   final TextEditingController _perioCtrl = TextEditingController();
   final TextEditingController _estructuraCtrl = TextEditingController();
 
-  ResultadoLamendin? _resultado;
   String _error = "";
 
-  /// Ejecuta el cálculo, guarda el resultado en el historial del individuo
-  /// y, si aplica, lo persiste en disco antes de cerrar la pantalla.
+  @override
+  void dispose() {
+    _raizCtrl.dispose();
+    _transCtrl.dispose();
+    _perioCtrl.dispose();
+    _estructuraCtrl.dispose();
+    super.dispose();
+  }
+
+  /// Muestra el cuadro de diálogo con la información bibliográfica e imágenes.
+  void _mostrarInformacionBibliografica(BuildContext context) {
+    showDialog(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Row(
+            children: const [
+              Icon(Icons.menu_book, color: Colors.indigo),
+              SizedBox(width: 8),
+              Text('Información Bibliográfica'),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Método Lamendin (1992)',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                ),
+                const SizedBox(height: 10),
+                // --- ESPACIO EN BLANCO PARA TEXTO BIBLIOGRÁFICO ---
+                const Text(
+                  '', // <-- Colocar la información/texto bibliográfico aquí más adelante
+                  style: TextStyle(fontSize: 14),
+                ),
+                const SizedBox(height: 15),
+
+                // --- ÁREA RESERVADA PARA IMÁGENES ---
+                const Text(
+                  'Imágenes de referencia:',
+                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  height: 150,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade200,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: Colors.grey.shade400),
+                  ),
+                  child: Center(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: const [
+                        Icon(Icons.image, size: 40, color: Colors.grey),
+                        SizedBox(height: 4),
+                        Text(
+                          'Espacio reservado para imágenes\n(ej: Image.asset o Image.network)',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cerrar'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  /// Procesa los datos, muestra el diálogo de resultados y regresa.
   Future<void> _calcular() async {
     FocusScope.of(context).unfocus();
-
-    setState(() {
-      _error = "";
-      _resultado = null;
-    });
+    setState(() => _error = "");
 
     try {
+      final raizVal = double.tryParse(_raizCtrl.text) ?? 0.0;
+      final transVal = double.tryParse(_transCtrl.text) ?? 0.0;
+      final perioVal = double.tryParse(_perioCtrl.text) ?? 0.0;
+
       final res = _logica.calcular(
         textoRaiz: _raizCtrl.text,
         textoTranslucidez: _transCtrl.text,
         textoPeriodonto: _perioCtrl.text,
       );
 
-      // Envolvemos el resultado en un objeto de historial con fecha y método.
       final calculo = CalculoRealizado(
         metodo: 'Lamendin',
         fecha: DateTime.now(),
@@ -65,110 +137,180 @@ class _LamendinScreenState extends State<LamendinScreen> {
           rangoMaximo: res.rangoMaximo,
           indiceP: res.indiceP,
           indiceT: res.indiceT,
+          largoRaiz: raizVal,
+          periodontosis: perioVal,
+          transparenciaRadicular: transVal,
           estructuraDental: _estructuraCtrl.text.trim().isEmpty
               ? null
               : _estructuraCtrl.text.trim(),
         ),
       );
 
-      // Agregamos al historial del individuo (por referencia).
       widget.individuo.historialCalculos.add(calculo);
-
-      // También registramos el resultado en el mapa [resultados]
-      // indexado por nombre de método para acceso rápido.
       widget.individuo.resultados['Lamendin'] = calculo.resultado.toJson();
 
-      // Si no es Modo Libre, persistimos en disco.
       if (!widget.modoLibre) {
         await AlmacenamientoServicio.actualizarCaso(widget.individuo);
       }
 
-      setState(() => _resultado = calculo.resultado);
+      if (!mounted) return;
 
-      // Regresamos a la pantalla anterior una vez guardado.
-      // Usamos un post-frame callback para asegurar que la tarjeta de
-      // resultados se renderice antes de cerrar la pantalla.
+      // Diálogo modal de resultados
+      await showDialog(
+        context: context,
+        builder: (dialogContext) {
+          return AlertDialog(
+            title: const Text('Resultado Lamendin'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Text(
+                      '${res.edadEstimada.toStringAsFixed(2)} años',
+                      style: const TextStyle(
+                        fontSize: 32,
+                        fontWeight: FontWeight.bold,
+                        color: Colors.green,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Center(
+                    child: Text(
+                      'Rango: ${res.rangoMinimo.toStringAsFixed(2)} - ${res.rangoMaximo.toStringAsFixed(2)} años',
+                      style: const TextStyle(color: Colors.black87),
+                    ),
+                  ),
+                  const Divider(height: 20),
+                  _construirFilaInfo(
+                    'Largo de la raíz:',
+                    '${raizVal.toStringAsFixed(2)} mm',
+                  ),
+                  _construirFilaInfo(
+                    'Periodontosis:',
+                    '${perioVal.toStringAsFixed(2)} mm',
+                  ),
+                  _construirFilaInfo(
+                    'Transparencia radicular:',
+                    '${transVal.toStringAsFixed(2)} mm',
+                  ),
+                  if (calculo.resultado.estructuraDental != null)
+                    _construirFilaInfo(
+                      'Estructura dental:',
+                      calculo.resultado.estructuraDental!,
+                    ),
+                  const Divider(height: 20),
+                  const Text(
+                    'Referencia:',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    '', // Dejada vacía según requerimiento
+                    style: TextStyle(fontStyle: FontStyle.italic),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Aceptar'),
+              ),
+            ],
+          );
+        },
+      );
+
       if (mounted) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted) Navigator.pop(context);
-        });
+        Navigator.pop(context);
       }
     } catch (e) {
       setState(() {
-        _error = "Error: Verifique los datos. Debe ser un número mayor a 0.";
+        _error =
+            "Error: Verifique las mediciones. Deben ser números mayores a 0.";
       });
     }
   }
 
-  @override
-  /// Libera todos los [TextEditingController] para evitar fugas de memoria.
-  ///
-  /// Se ejecuta automáticamente cuando el widget se elimina del árbol de
-  /// navegación. Es fundamental llamar a `super.dispose()` al final.
-  void dispose() {
-    _raizCtrl.dispose();
-    _transCtrl.dispose();
-    _perioCtrl.dispose();
-    _estructuraCtrl.dispose();
-    super.dispose();
+  Widget _construirFilaInfo(String etiqueta, String valor) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 2.0),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(etiqueta, style: const TextStyle(color: Colors.black54)),
+          Text(
+            valor,
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
-  /// Renderiza el formulario de cálculo con los campos requeridos y el
-  /// resultado visual (índices, edad estimada y estructura dental opcional).
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
         title: Text(
-          widget.modoLibre ? 'Modo Libre - Lamendin' : 'Caso: ${widget.individuo.id}',
+          widget.modoLibre
+              ? 'Modo Libre - Lamendin'
+              : 'Caso: ${widget.individuo.id}',
           style: const TextStyle(fontWeight: FontWeight.bold),
         ),
         backgroundColor: Theme.of(context).colorScheme.primary,
         foregroundColor: Colors.white,
+        actions: [
+          // Botón en la barra superior para desplegar la información bibliográfica
+          IconButton(
+            icon: const Icon(Icons.help_outline),
+            tooltip: 'Información Bibliográfica',
+            onPressed: () => _mostrarInformacionBibliografica(context),
+          ),
+        ],
       ),
       body: SingleChildScrollView(
         padding: const EdgeInsets.all(20),
         child: Column(
           children: [
             const Text(
-              "Estimacion de edad en adultos mediante translúcidez radicular y periodontosis. Útil para mayores de 25 años en dientes unirradiculares.",
-              style: TextStyle(color: Colors.black, fontSize: 16),
-              textAlign: TextAlign.left,
+              "Estimación de edad en adultos mediante translucidez radicular y periodontosis (mayores de 25 años).",
+              style: TextStyle(color: Colors.black87, fontSize: 15),
             ),
             const SizedBox(height: 20),
             TextField(
               controller: _raizCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
                 labelText: "Altura Raíz (mm)",
                 border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             TextField(
               controller: _transCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                labelText: "Altura Translucidez (mm)",
+                labelText: "Transparencia radicular (mm)",
                 border: OutlineInputBorder(),
               ),
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
             TextField(
               controller: _perioCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               decoration: const InputDecoration(
-                labelText: "Altura Periodontosis (mm)",
+                labelText: "Periodontosis (mm)",
                 border: OutlineInputBorder(),
               ),
             ),
-            const Text(
-              "Retraccion de la encia",
-              style: TextStyle(color: Colors.black, fontSize: 12),
-              textAlign: TextAlign.left,
-            ),
-            const SizedBox(height: 10),
-            // --- Campo opcional de estructura dental ---
+            const SizedBox(height: 12),
             TextField(
               controller: _estructuraCtrl,
               decoration: const InputDecoration(
@@ -178,103 +320,36 @@ class _LamendinScreenState extends State<LamendinScreen> {
               ),
             ),
             const SizedBox(height: 20),
+
+            // Botón secundario visible en la pantalla para abrir la información
+            OutlinedButton.icon(
+              onPressed: () => _mostrarInformacionBibliografica(context),
+              icon: const Icon(Icons.menu_book),
+              label: const Text('Ver Información Bibliográfica'),
+            ),
+            const SizedBox(height: 20),
+
             ElevatedButton.icon(
               onPressed: _calcular,
               style: ElevatedButton.styleFrom(
-                backgroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 20),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 40, vertical: 16),
               ),
-              icon: Icon(
-                Icons.calculate,
-                color: Theme.of(context).colorScheme.primary,
-              ),
-              label: Text(
+              icon: const Icon(Icons.calculate),
+              label: const Text(
                 "CALCULAR EDAD",
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.primary,
-                  fontWeight: FontWeight.bold,
-                ),
+                style: TextStyle(fontWeight: FontWeight.bold),
               ),
             ),
-            if (_error.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.all(8.0),
-                child: Text(_error, style: const TextStyle(color: Colors.red)),
-              ),
-            if (_resultado != null) ...[
-              const SizedBox(height: 20),
-              Card(
-                elevation: 3,
-                child: Padding(
-                  padding: const EdgeInsets.all(15.0),
-                  child: Column(
-                    children: [
-                      const Text(
-                        "Índices Calculados (Porcentajes)",
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                      const Divider(),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(
-                            "Índice P: ${_resultado!.indiceP.toStringAsFixed(2)}%",
-                          ),
-                          Text(
-                            "Índice T: ${_resultado!.indiceT.toStringAsFixed(2)}%",
-                          ),
-                        ],
-                      ),
-                      if (_resultado!.estructuraDental != null) ...[
-                        const Divider(),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            "Estructura: ${_resultado!.estructuraDental}",
-                            style: const TextStyle(fontStyle: FontStyle.italic),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+            if (_error.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Text(
+                _error,
+                style: const TextStyle(
+                  color: Colors.red,
+                  fontWeight: FontWeight.bold,
                 ),
-              ),
-              const SizedBox(height: 15),
-              Card(
-                color: Colors.green.shade50,
-                elevation: 5,
-                child: Padding(
-                  padding: const EdgeInsets.all(20.0),
-                  child: Column(
-                    children: [
-                      const Text(
-                        "EDAD ESTIMADA",
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          letterSpacing: 1.2,
-                        ),
-                      ),
-                      const SizedBox(height: 5),
-                      Text(
-                        "${_resultado!.edadEstimada.toStringAsFixed(2)} años",
-                        style: const TextStyle(
-                          fontSize: 32,
-                          fontWeight: FontWeight.bold,
-                          color: Colors.green,
-                        ),
-                      ),
-                      const Divider(),
-                      const Text("Margen de Error: ±10 años"),
-                      Text(
-                        "Rango: ${_resultado!.rangoMinimo.toStringAsFixed(2)} - ${_resultado!.rangoMaximo.toStringAsFixed(2)}",
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+                textAlign: TextAlign.center,
               ),
             ],
           ],
